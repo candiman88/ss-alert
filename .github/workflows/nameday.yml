@@ -1,0 +1,21 @@
+name: Vārda dienu atgādinājumi
+
+on:
+  schedule:
+    - cron: "0 5 * * *"   # 07:00 Rīgā ziemā, 08:00 vasarā
+  workflow_dispatch:
+
+jobs:
+  nameday:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Check name days
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          PEOPLE: ${{ secrets.PEOPLE }}
+        run: python nameday_alert.py
