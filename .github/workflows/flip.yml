@@ -1,32 +1,29 @@
 name: flip-alert
-
 on:
   schedule:
-    - cron: "17 5-20/2 * * *"   # ik pēc 2 h, 07:17-22:17 Rīgas laiks (UTC+2)
+    - cron: "17 5-20/2 * * *"   # ik pēc 2 h, 07:17-22:17 Rīgas laiks
   workflow_dispatch:
-
 permissions:
   contents: write
-
+concurrency:
+  group: ss-alert
 jobs:
-  run:
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - run: pip install requests beautifulsoup4
       - run: python flip_alert.py
         env:
-          EMAIL_USER: ${{ secrets.EMAIL_USER }}
-          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
-          EMAIL_TO: ${{ secrets.EMAIL_TO }}
-      - name: Save state
+          EMAIL_USER: ${{ secrets.GMAIL_ADDRESS }}
+          EMAIL_PASS: ${{ secrets.GMAIL_APP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.GMAIL_ADDRESS }}
+      - name: Save seen_flats.json
         run: |
-          git config user.name "github-actions"
-          git config user.email "actions@github.com"
+          git config user.name "bot"
+          git config user.email "bot@users.noreply.github.com"
           git add seen_flats.json
-          git commit -m "flip state" || echo "no changes"
-          git pull --rebase
-          git push
+          git diff --cached --quiet || (git commit -m "update seen flats" && git push)
