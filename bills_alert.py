@@ -245,6 +245,18 @@ def day(d):
     return f"{d:%d.%m.}"
 
 
+def month_name(m, shift=0):
+    """'2026-12' -> 'dec. 2026'; shift=-1 -> iepriekšējais mēnesis."""
+    n = int(m[:4]) * 12 + int(m[5:]) - 1 + shift
+    names = ["janv.", "febr.", "marts", "apr.", "maijs", "jūn.",
+             "jūl.", "aug.", "sept.", "okt.", "nov.", "dec."]
+    return f"{names[n % 12]} {n // 12}"
+
+
+def change(a, m_a, b, m_b):
+    return f"{eur(a)} ({month_name(m_a)}) → {eur(b)} ({month_name(m_b)}), {100 * (b / a - 1):+.0f}%"
+
+
 def explain(new, old):
     """Trīs lielākie iemesli, kāpēc komunālie pieauga (bez PVN)."""
     diff = []
@@ -290,15 +302,17 @@ def check(parsed, sent, today):
         m = months[-1]
         new = bills[k][m]
         if k == "utilities":
-            old = bills[k].get(f"{int(m[:4]) - 1}{m[4:]}")
+            m_old = f"{int(m[:4]) - 1}{m[4:]}"
+            old = bills[k].get(m_old)
             a, b = new["total"], old and old["total"]
             if a and b and a > b * (1 + UTILITIES_LIMIT / 100):
-                add(up, f"up:{k}:{m}", f"  • {cfg['name']}: {eur(b)} → {eur(a)} ({100 * (a / b - 1):+.0f}% pret pagājušo gadu)",
+                add(up, f"up:{k}:{m}", f"  • {cfg['name']}: {change(b, m_old, a, m)}",
+                    f"      Patēriņš {month_name(m_old, -1)} → {month_name(m, -1)}, bez PVN:",
                     *explain(new["items"], old["items"]))
         elif len(months) > 1:
             old = bills[k][months[-2]]
             if new["amount"] > old["amount"] + 0.005:
-                add(up, f"up:{k}:{m}", f"  • {cfg['name']}: {eur(old['amount'])} → {eur(new['amount'])}")
+                add(up, f"up:{k}:{m}", f"  • {cfg['name']}: {change(old['amount'], months[-2], new['amount'], m)}")
 
     for p in parsed:
         if not p:
@@ -369,7 +383,7 @@ def main():
         print("Nav nekā jauna.")
         return
     body = "\n\n".join(t + ":\n" + "\n".join(l) for t, l in parts)
-    body += "\n\nVai rēķins jau samaksāts, es neredzu.\n\n" + " ".join(f"[{k}]" for k in keys)
+    body += "\n\n" + " ".join(f"[{k}]" for k in keys)
     send_mail(user, pwd, f"{SUBJECT}: " + ", ".join(t.lower() for t, _ in parts), body)
     print("E-pasts nosūtīts.")
 
