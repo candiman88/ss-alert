@@ -1,0 +1,27 @@
+name: bills-alert
+on:
+  schedule:
+    - cron: "23 5 * * *"   # 07:23 Rīgā ziemā, 08:23 vasarā
+  workflow_dispatch:
+    inputs:
+      report:
+        description: "Atsūtīt pārskatu par visiem rēķiniem"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: bills-alert
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+      - run: python bills_alert.py ${{ inputs.report && '--report' || '' }}
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
