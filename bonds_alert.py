@@ -109,10 +109,16 @@ def save_json(path, data):
                     encoding="utf-8")
 
 
+class NotFound(Exception):
+    pass
+
+
 def get_json(url, params):
     for attempt in range(3):
         try:
             r = session.get(url, params=params, timeout=30)
+            if r.status_code == 404:
+                raise NotFound(r.url)
             r.raise_for_status()
             return r.json()
         except (requests.RequestException, ValueError):
@@ -157,7 +163,12 @@ def update_prices(bond, prices, now):
         d = end - timedelta(days=back)
         if d.weekday() >= 5 or d.isoformat() in days:
             continue
-        days[d.isoformat()] = day_summary(bond, d.isoformat())
+        try:
+            days[d.isoformat()] = day_summary(bond, d.isoformat())
+        except NotFound:
+            if back == 0:          # arī jaunākā diena nav atrasta -> īsta kļūda
+                raise
+            days[d.isoformat()] = None   # obligācija toreiz vēl nebija biržā
         time.sleep(0.3)
     oldest = (end - timedelta(days=LOOKBACK)).isoformat()
     for d in [d for d in days if d < oldest]:
