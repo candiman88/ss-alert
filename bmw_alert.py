@@ -8,8 +8,8 @@ from bs4 import BeautifulSoup
 URL = "https://www.ss.com/lv/transport/cars/bmw/3-series/filter/"
 # (option text, which dropdown containing it: 0 = first, 1 = second)
 FILTERS = [
-    ("1992", 0),        # Gads from
-    ("1997", 1),        # Gads to
+    ("1991", 0),        # Gads from
+    ("1998", 1),        # Gads to
     ("2.0", 0),         # Tilpums from
     ("Benzīns", 0),     # Dzinējs
     ("Manuāl", 0),      # Ātrumkārba
