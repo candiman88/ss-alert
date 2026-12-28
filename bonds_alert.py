@@ -50,6 +50,8 @@ ISSUERS = {
     "IuteCredit Finance": "IuteCredit Finance S.a r.l",
     "Sun Finance": "Sun Finance Treasury Limited",
     "Eleving": "Eleving Group",
+    "Kaita Living": "UAB Kaita Living",
+    "L. J. LINEN": "L.J. LINEN",
     "Summus Capital": "Summus Capital OÜ",
     "Amber Beverage Group": "Amber Beverage Group Holding S.à r.l.",
     "AST": "Augstsprieguma tīkls",
