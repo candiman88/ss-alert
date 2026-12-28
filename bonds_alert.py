@@ -17,6 +17,7 @@ import smtplib
 import sys
 import time
 import unicodedata
+import zlib
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 from html import escape
@@ -51,6 +52,10 @@ ISSUERS = {
     "Sun Finance": "Sun Finance Treasury Limited",
     "Eleving": "Eleving Group",
     "Kaita Living": "UAB Kaita Living",
+    "Hotrema": "UAB Hotrema",
+    "REFI Green": "UAB REFI Green",
+    "Urban Hub Investments": "UAB Urban Hub Investments",
+    "Urbo": "UAB Urbo bankas",
     "L. J. LINEN": "L.J. LINEN",
     "Summus Capital": "Summus Capital OÜ",
     "Amber Beverage Group": "Amber Beverage Group Holding S.à r.l.",
@@ -118,19 +123,23 @@ def get_json(url, params):
 
 # ---------- CENAS ----------
 def day_summary(bond, day):
-    """Dienas [VWAP, apgrozījums EUR, darījumu skaits] vai None, ja nav darījumu."""
+    """Dienas [VWAP, apgrozījums EUR, darījumu skaits, kontrolsumma] vai None, ja nav darījumu."""
     data = get_json(f"{SITE}/{bond['isin']}/trading/trades_json", {"date": day})
     if data.get("status") != "OK":
         raise ValueError(f"negaidīta atbilde: {str(data)[:100]}")
     qty = clean = dirty = 0.0
     for t in data["data"]:
         q = float(t["Quantity"].replace(",", ""))
+        p = float(t["Price"].replace(",", ""))
+        # kupona dienā uzkrāto procentu nav un Nasdaq tīrās cenas vietā rāda "-"
+        c = t["Price_clean"].replace(",", "")
         qty += q
-        clean += q * float(t["Price_clean"])
-        dirty += q * float(t["Price"])
+        clean += q * (p if c in ("-", "") else float(c))
+        dirty += q * p
     if not qty:
         return None
-    return [round(clean / qty, 3), round(dirty / 100 * bond["nominal"]), len(data["data"])]
+    return [round(clean / qty, 3), round(dirty / 100 * bond["nominal"]), len(data["data"]),
+            zlib.crc32(json.dumps(data["data"]).encode())]
 
 
 def last_closed_day(now):
@@ -141,6 +150,8 @@ def last_closed_day(now):
 
 def update_prices(bond, prices, now):
     days = prices.setdefault(bond["isin"], {})
+    for d in [d for d, v in days.items() if v and len(v) < 4]:   # vecais formāts -> nolasa no jauna
+        del days[d]
     end = last_closed_day(now)
     for back in range(LOOKBACK, -1, -1):
         d = end - timedelta(days=back)
@@ -154,10 +165,14 @@ def update_prices(bond, prices, now):
 
 
 def stats(days):
-    traded = [(d, *v) for d, v in sorted(days.items()) if v]
+    traded = []
+    for d, v in sorted(days.items()):
+        # svētkos Nasdaq atkārto iepriekšējās dienas darījumus -> tādas dienas izlaiž
+        if v and not (traded and traded[-1][4] == v[3]):
+            traded.append((d, *v))
     if not traded:
         return None
-    date, price, turnover, trades = traded[-1]
+    date, price, turnover, trades, _ = traded[-1]
     prev = [x[1] for x in traded[:-1]][-MEDIAN_DAYS:]
     med = median(prev) if len(prev) >= MIN_DAYS else None
     return {"date": date, "price": price, "turnover": turnover, "trades": trades,
@@ -187,8 +202,9 @@ def with_today(items, prices, now):
     for b, s in items:
         try:
             live = day_summary(b, today)
-            if live and live[1] >= THIN_EUR:
-                s = stats({**prices.get(b["isin"], {}), today: live})
+            new = stats({**prices.get(b["isin"], {}), today: live})
+            if new and new["date"] == today and new["turnover"] >= THIN_EUR:
+                s = new
         except Exception as e:
             print("KĻŪDA šodienas cenām", b["ticker"], e)
         out.append((b, s))
