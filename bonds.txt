@@ -1,0 +1,8 @@
+# ISIN;Tikers;Nomināls EUR;Nosaukums  (atjauno poga "Sync bonds" no Nasdaq Baltic "My list")
+LV0000804987;LNGB100027A;100;Longo Group 10.00% 3Y bond
+LV0000803914;DGRB100028A;100;DelfinGroup 10% 4Y bond
+LV0000103570;STOH100028A;100;Storent Europe 10% 3.5Y bond
+LV0000113132;STOH100030A;100;Storent Europe 10% 3.5Y bond
+XS3047514446;IUTE120030A;100;IuteCredit Finance 12% 5Y bond
+EE0000003499;APOB070031A;500;Apollo Group 7% 5Y bond
+LV0000804060;BORA100034A;1000;BluOr Bank 10% 10Y bond
