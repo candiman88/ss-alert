@@ -1,0 +1,36 @@
+name: izsoles-alert
+on:
+  schedule:
+    - cron: "43 5 * * *"   # katru dienu 07:43 Rīgas laiks (vasarā 08:43)
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ss-alert
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils tesseract-ocr tesseract-ocr-lav   # vērtējuma PDF
+      - run: pip install requests beautifulsoup4 pandas scipy scikit-learn
+      - uses: actions/cache@v4          # modelis, lai katru dienu nav jāapmāca no jauna
+        with:
+          path: cache
+          key: izsoles-model-${{ github.run_id }}
+          restore-keys: izsoles-model-
+      - run: python -u izsoles_alert.py
+        env:
+          EMAIL_USER: ${{ secrets.GMAIL_ADDRESS }}
+          EMAIL_PASS: ${{ secrets.GMAIL_APP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.GMAIL_ADDRESS }}
+      - name: Save state
+        run: |
+          git config user.name "bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add seen_izsoles.json izsoles_log.csv
+          git diff --cached --quiet || (git commit -m "update izsoles" && git push)
