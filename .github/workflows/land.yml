@@ -1,0 +1,30 @@
+name: land-alert
+on:
+  schedule:
+    - cron: "13 6 * * *"   # katru dienu 08:13 Rīgas laiks (vasarā 09:13)
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ss-alert
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install requests beautifulsoup4 pandas scipy scikit-learn
+      - run: python -u land_alert.py
+        env:
+          EMAIL_USER: ${{ secrets.GMAIL_ADDRESS }}
+          EMAIL_PASS: ${{ secrets.GMAIL_APP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.GMAIL_ADDRESS }}
+      - name: Save state
+        run: |
+          git config user.name "bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add seen_land.json
+          git diff --cached --quiet || (git commit -m "update land" && git push)
