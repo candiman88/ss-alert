@@ -19,6 +19,8 @@ REPORT_MIN_IRR = 0.10   # vērtējuma PDF atver, ja IRR ir vismaz tik
 MIN_DAYS = 1            # vismaz tik dienas līdz pieteikšanās beigām
 
 LOAN_RATE, LOAN_SHARE, LOAN_YEARS = 0.0412, 0.70, 20
+MIN_LOAN_PRICE = 10_000 # lētākam dzīvoklim kredītu nerēķina: tik mazu hipotēku reāli nedabūs
+MAX_RENT_YIELD = 0.15   # īre gadā ne vairāk kā 15% no tirgus vērtības (Daugavpilī faktiski ap 14%)
 HOLD_YEARS = 5
 GROWTH_BASE = 0.043     # Latvijas Bankas 2027. g. inflācijas prognoze
 BUY_DUTY, BUY_FIXED = 0.015, 200
@@ -191,8 +193,15 @@ def parse_report(text):
 def read_report(url):
     """Kļūda atskaitē nekad neaptur alertu."""
     try:
-        r = session.get(url, timeout=60)
-        r.raise_for_status()
+        for wait in (15, 45, 90, None):         # lapa pēc daudziem pieprasījumiem mēdz neatbildēt
+            try:
+                r = requests.get(url, headers=session.headers, timeout=(20, 90))
+                r.raise_for_status()
+                break
+            except (requests.ConnectionError, requests.Timeout):
+                if wait is None:
+                    raise
+                time.sleep(wait)
         text, scanned = pdf_text(r.content)
         return dict(parse_report(text), scanned=scanned)
     except Exception as e:
@@ -316,15 +325,27 @@ def deal(price, val, rent, m2, growth=0.0, loan=True, repair=0.0):
     return {"total": total, "net": noi / total, "month": (noi / 12 - pay), "irr": irr(cf)}
 
 
+def uses_loan(price):
+    return price >= MIN_LOAN_PRICE
+
+
 def max_bid(val, rent, m2, repair):
-    lo, hi = 0.0, 3 * val
+    """Lielākā cena ar vajadzīgo IRR; nekad ne vairāk par tirgus vērtību, lai cik laba izskatītos īre."""
+    cap = max(0.0, (val - BUY_FIXED - repair) / (1 + BUY_DUTY))
+
+    def good(p):
+        x = deal(p, val, rent, m2, repair=repair, loan=uses_loan(p))
+        return x["irr"] >= TARGET_IRR and x["net"] >= MIN_NET_YIELD
+
+    if cap >= MIN_LOAN_PRICE and good(MIN_LOAN_PRICE):
+        lo, hi = MIN_LOAN_PRICE, cap            # ar kredītu
+    else:
+        lo, hi = 0.0, min(cap, MIN_LOAN_PRICE - 1)      # bez kredīta
+    if good(hi):
+        return hi
     for _ in range(60):
         p = (lo + hi) / 2
-        x = deal(p, val, rent, m2, repair=repair)
-        if x["irr"] >= TARGET_IRR and x["net"] >= MIN_NET_YIELD:
-            lo = p
-        else:
-            hi = p
+        lo, hi = (p, hi) if good(p) else (lo, p)
     return lo
 
 
@@ -333,14 +354,15 @@ def evaluate(d, v, rent):
     must = "vajag remontu" in d["flags"]
     rep, val = (FULL_REPAIR_M2 * m2, v["high"]) if must else (0.0, v["mid"])     # pēc kapitālā remonta - augšējā vērtība
     mb = max_bid(val, rent, m2, rep)
-    main = deal(price, val, rent, m2, repair=rep)
-    at = lambda **k: deal(mb, val, rent, m2, **{"repair": rep, **k})
+    loan, loan_max = uses_loan(price), uses_loan(mb)
+    main = deal(price, val, rent, m2, repair=rep, loan=loan)
+    at = lambda **k: deal(mb, val, rent, m2, **{"repair": rep, "loan": loan_max, **k})
     return {"price": price, "val": val, "rep": rep, "main": main, "max_bid": mb, "at_max": at(),
-            "base": deal(price, val, rent, m2, GROWTH_BASE, repair=rep)["irr"], "base_max": at(growth=GROWTH_BASE)["irr"],
+            "base": deal(price, val, rent, m2, GROWTH_BASE, repair=rep, loan=loan)["irr"], "base_max": at(growth=GROWTH_BASE)["irr"],
             "cash": deal(price, val, rent, m2, loan=False, repair=rep)["irr"], "cash_max": at(loan=False)["irr"],
-            "light": deal(price, val, rent, m2, repair=rep or LIGHT_REPAIR_M2 * m2),
+            "light": deal(price, val, rent, m2, repair=rep or LIGHT_REPAIR_M2 * m2, loan=loan), "loan": loan,
             "light_max": at(repair=rep or LIGHT_REPAIR_M2 * m2),
-            "ok": main["irr"] >= TARGET_IRR and main["net"] >= MIN_NET_YIELD}
+            "ok": main["irr"] >= TARGET_IRR and main["net"] >= MIN_NET_YIELD and main["total"] <= val}
 
 
 # ---------------- E-PASTS ----------------
@@ -366,6 +388,7 @@ def card(d, v, rent, src, c):
     if rep.get("occupied") == "apdzīvots":
         warn.append("dzīvoklis ir apdzīvots")
     warn += v["notes"]
+    kr = "ar kredītu" if c["loan"] else "bez kredīta"
     conf = confidence(v["miss"])
     if conf == "zema":
         warn.append("maz datu šajā vietā, vērtība aptuvena")
@@ -382,7 +405,7 @@ def card(d, v, rent, src, c):
   <div>{v['rooms']} ist. · {v['m2']:g} m² · {v['floor']}. stāvs{year} · {"solījums" if d["bid"] else "sākumcena"} <b>{eur(c['price'])}</b></div>
   <div style="margin:12px 0;padding:12px;background:#f6f8fa;border-radius:6px">
     <span style="font-size:22px;font-weight:bold;color:#1a7f37">Soli līdz {eur(c['max_bid'])}</span><br>
-    <span style="color:#555">Tad IRR ir {p0(c['at_max']['irr'])} gadā ar kredītu, cenām nemainoties</span>
+    <span style="color:#555">Tad IRR ir {p0(c['at_max']['irr'])} gadā {"ar kredītu" if uses_loan(c['max_bid']) else "bez kredīta"}, cenām nemainoties</span>
   </div>
   <table {tbl}>
     {row("Tirgus vērtība: zema / <b>vidēja</b> / augsta", f"{eur(v['low'])} / <b>{eur(v['mid'])}</b> / {eur(v['high'])}")}
@@ -396,10 +419,10 @@ def card(d, v, rent, src, c):
   <table {tbl}>
     <tr><td></td><td {th}>pie tagadējās cenas</td><td {th}>pie max solījuma</td></tr>
     {row("Kopējās izmaksas", eur(c['main']['total']), eur(c['at_max']['total']))}
-    {row("<b>IRR ar kredītu, cenas nemainās</b>", f"<b>{p0(c['main']['irr'])}</b>", f"<b>{p0(c['at_max']['irr'])}</b>")}
-    {row(f"IRR ar kredītu, cenas +{GROWTH_BASE*100:.1f}% gadā", p0(c['base']), p0(c['base_max']))}
+    {row(f"<b>IRR {kr}, cenas nemainās</b>", f"<b>{p0(c['main']['irr'])}</b>", f"<b>{p0(c['at_max']['irr'])}</b>")}
+    {row(f"IRR {kr}, cenas +{GROWTH_BASE*100:.1f}% gadā", p0(c['base']), p0(c['base_max']))}
     {row("IRR bez kredīta", p0(c['cash']), p0(c['cash_max']))}
-    {"" if c['rep'] else row(f"IRR ar kredītu, ja vajag remontu {LIGHT_REPAIR_M2} €/m²", p0(c['light']['irr']), p0(c['light_max']['irr']))}
+    {"" if c['rep'] else row(f"IRR {kr}, ja vajag remontu {LIGHT_REPAIR_M2} €/m²", p0(c['light']['irr']), p0(c['light_max']['irr']))}
     {row("Neto ienesīgums", f"{c['main']['net']*100:.1f}%", f"{c['at_max']['net']*100:.1f}%")}
     {row("Paliek mēnesī pēc kredīta", eur(c['main']['month']), eur(c['at_max']['month']))}
   </table>
@@ -464,9 +487,9 @@ def update_finals(rows, now):
 # ---------------- MAIN ----------------
 def main():
     state = json.load(open(STATE_FILE, encoding="utf-8")) if os.path.exists(STATE_FILE) else {}
-    first_run = state.get("v") != 2
+    first_run = state.get("v") != 3
     if first_run:
-        state = {"v": 2, "seen": {}, "towns": state.get("towns", {})}
+        state = {"v": 3, "seen": {}, "towns": state.get("towns", {})}
     now, log = datetime.now(TZ), read_log()
     update_finals(log, now)
 
@@ -494,6 +517,9 @@ def main():
             unvalued.append((d, "ēka nav VZD darījumos" if d["m2"] else "nav platības"))
             continue
         rent, src = rent_estimate(d, v, state["towns"])
+        cap = v["mid"] * MAX_RENT_YIELD / 12
+        if rent and rent > cap:
+            rent, src = cap, "griesti 15% no vērtības, sludinājumi šeit neder"
         if not rent:
             unvalued.append((d, f"vērtība ap {eur(v['mid'])}, nav īres datu"))
             continue
@@ -521,7 +547,7 @@ def main():
         else:
             open("preview.html", "w", encoding="utf-8").write(html)
             print("Nav EMAIL_USER -> preview.html |", subject)
-    write_log(log)
+    write_log(list({r["id"]: r for r in log}.values()))      # viena rinda katrai izsolei
     state["seen"] = {r["id"]: 1 for r in rows}      # tikai aktīvo izsoļu id
     json.dump(state, open(STATE_FILE, "w", encoding="utf-8"), ensure_ascii=False)
 
